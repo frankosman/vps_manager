@@ -1,5 +1,6 @@
 import Citadel
 import Foundation
+import NIOCore
 
 /// Keeps one reusable SSH connection per server and reconnects when it goes stale.
 actor SSHConnectionPool {
@@ -136,6 +137,26 @@ actor SSHConnectionPool {
         }
         await connection.close()
         return check.stdout.contains("vpsmanager-ok")
+    }
+
+    /// A separate, never-cached connection for long-lived work such as the chain tunnel: `forget` (key rotation,
+    /// host key reset) must not tear it down mid-use, and it must not share a channel budget with monitoring.
+    /// Never asks the user: the host key must already be confirmed.
+    func dedicatedConnection(for server: ServerConfig, eventLoopGroup: (any EventLoopGroup)? = nil) async throws -> SSHConnection {
+        let pinned = learnedHostKeys[server.id] ?? server.hostKey
+        guard pinned != nil else { throw SSHError.hostKeyUnverifiable }
+        let auth = try await authentication(for: server)
+        return try await SSHConnection.connect(
+            host: server.host,
+            port: server.port,
+            username: server.username,
+            auth: auth,
+            pinnedHostKey: pinned,
+            prompter: nil,
+            compatibilityMode: server.compatibilityMode,
+            knownHosts: knownHosts,
+            eventLoopGroup: eventLoopGroup
+        )
     }
 
     /// Host key accepted at runtime for a server (before it is reflected in `ServerConfig` snapshots).

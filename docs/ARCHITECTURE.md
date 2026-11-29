@@ -40,6 +40,32 @@ flowchart TD
 - **`PasswordAuthHardening`** — отключение входа по паролю с проверкой и откатом.
 - **`LogStore` / `LogSettings` / `SecretMasker`** — файлы логов, политика хранения, маскирование секретов.
 
+## Цепочка
+
+```mermaid
+flowchart LR
+    ChainView --> Deployer["ChainDeployer"]
+    ChainView --> Editor["RulesEditorView"]
+    Menu["ChainMenuPanel"] --> Tunnel["TunnelService"]
+    Deployer --> Store["ComponentStore"]
+    Deployer --> Client["RulesdClient"]
+    Deployer --> Uploader["RemoteUploader (SFTP)"]
+    Editor --> Client
+    Status["ChainStatusService"] --> Client
+    Client --> Pool["SSHConnectionPool"]
+    Uploader --> Pool
+    Tunnel -->|"dedicatedConnection"| Pool
+    Tunnel --> Engine["TunnelEngine (NIO, 127.0.0.1)"]
+```
+
+- **`server/`** — `rulesd` на Go: вся логика сервера (install, правила, рендер mihomo, связи, apply с откатом). Контракт — JSON (`api: 1`); эталонные ответы в `server/internal/cli/testdata` читают и Go-тесты, и `RulesdContractTests`.
+- **`ComponentStore`** — `rulesd` из бандла (`make server` → `ServerBinaries/`, SHA-256 в `manifest.json`), `mihomo` скачивается и сверяется (`MihomoPin`).
+- **`RulesdClient`** — типизированные вызовы `rulesd … --json` от root; входные данные — файлами по SFTP.
+- **`ChainDeployer`** — установка узлов и связей по шагам с журналом; повтор безопасен.
+- **`TunnelService` / `TunnelEngine`** — локальный SOCKS-порт для Surge, каждое соединение уходит `direct-tcpip` к mihomo на ingress; отдельное SSH-соединение на том же event loop, что и слушатель, проверка раз в 15 с, переподключение после ошибок, сна и смены сети, fail-closed.
+- **`ChainStatusService`** — `rulesd status` и `diff` раз в 30 с, вердикт для строки меню, уведомления о падении связи и переключении egress.
+- Модели `Chain` / `ChainNode` (SwiftData, только добавляющие изменения, миграция автоматическая), `PROXY_URL` — в Keychain.
+
 ## Потоки данных
 
 1. Пользователь открывает сервер → `ServerDetailView` берёт `ServerConfig` (неизменяемый снимок модели SwiftData).

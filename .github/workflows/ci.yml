@@ -1,4 +1,4 @@
-name: CI
+name: App (macOS)
 
 on:
   push:
@@ -12,6 +12,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
+      # rulesd (Go) собирается и встраивается в бандл: make test → make project → make server.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
       - name: Cache Swift packages
         uses: actions/cache@v4
         with:

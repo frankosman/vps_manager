@@ -1,0 +1,42 @@
+[Unit]
+Description=selfvpn: SSH link %i
+Documentation=https://github.com/feerichnii/vps_manager/server
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=selfvpn
+Group=selfvpn
+EnvironmentFile=/etc/selfvpn/links/%i.env
+ExecStart=/usr/bin/ssh -F /dev/null -N -T \
+  -i /var/lib/selfvpn/.ssh/link_ed25519 -o IdentitiesOnly=yes \
+  -o UserKnownHostsFile=/var/lib/selfvpn/.ssh/known_hosts \
+  -o StrictHostKeyChecking=yes -o BatchMode=yes -o PasswordAuthentication=no \
+  -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+  -o ConnectTimeout=10 \
+  -p ${LINK_PORT} \
+  -L 127.0.0.1:${LOCAL_PORT}:127.0.0.1:${REMOTE_PORT} \
+  ${LINK_USER}@${LINK_HOST}
+Restart=always
+RestartSec=3
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+ReadOnlyPaths=/etc/selfvpn /var/lib/selfvpn/.ssh
+
+[Install]
+WantedBy=multi-user.target

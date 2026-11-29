@@ -1,0 +1,7 @@
+{
+  "name": "egress-2",
+  "changed": true,
+  "removed_groups": [
+    "egress"
+  ]
+}

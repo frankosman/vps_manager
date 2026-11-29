@@ -24,3 +24,6 @@ Local.xcconfig
 
 # Personal signing overrides (see Config/Local.xcconfig.example)
 Local.xcconfig
+
+# rulesd для серверов, собирается `make server`
+ServerBinaries/

@@ -1,0 +1,14 @@
+{
+  "target": "203.0.113.7",
+  "kind": "ip",
+  "match": {
+    "index": 1,
+    "rule": {
+      "match": "ip_cidr",
+      "value": "203.0.113.0/24",
+      "outbound": "egress"
+    }
+  },
+  "outbound": "egress",
+  "resolved": "egress"
+}

@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "validation",
+    "message": "node.yaml не проходит проверку",
+    "detail": "выход \"a\": неизвестный тип \"vmess\""
+  }
+}

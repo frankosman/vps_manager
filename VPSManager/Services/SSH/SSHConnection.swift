@@ -62,7 +62,8 @@ final class SSHConnection: @unchecked Sendable {
         connectTimeout: Int64 = 15,
         handshakeTimeout: TimeInterval = 30,
         compatibilityMode: Bool = false,
-        knownHosts: KnownHostsLookup? = nil
+        knownHosts: KnownHostsLookup? = nil,
+        eventLoopGroup: (any EventLoopGroup)? = nil
     ) async throws -> SSHConnection {
         // RSA user keys sign with SHA-1 `ssh-rsa`, which is only registered in compatibility mode.
         if !compatibilityMode, case .key(let material) = auth, (try? material.publicInfo.type) == "ssh-rsa" {
@@ -97,6 +98,9 @@ final class SSHConnection: @unchecked Sendable {
         // Note: public key algorithms are registered process-wide in NIOSSH and cannot be unregistered again.
         if compatibilityMode { settings.algorithms = .all }
         settings.connectTimeout = .seconds(connectTimeout)
+        // The tunnel pins its SSH connection to the same event loop as its local listener,
+        // so channels can be glued together without hopping threads.
+        if let eventLoopGroup { settings.group = eventLoopGroup }
 
         let finalSettings = settings
         do {

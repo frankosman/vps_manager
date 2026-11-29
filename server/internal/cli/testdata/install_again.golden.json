@@ -1,0 +1,49 @@
+{
+  "role": "ingress",
+  "release": "0.3.0_v1.19.2",
+  "changed": false,
+  "steps": [
+    {
+      "name": "preflight",
+      "changed": false,
+      "detail": "release 0.3.0_v1.19.2"
+    },
+    {
+      "name": "user",
+      "changed": false
+    },
+    {
+      "name": "directories",
+      "changed": false
+    },
+    {
+      "name": "env",
+      "changed": false
+    },
+    {
+      "name": "node",
+      "changed": false
+    },
+    {
+      "name": "rules",
+      "changed": false
+    },
+    {
+      "name": "units",
+      "changed": false
+    },
+    {
+      "name": "release",
+      "changed": false,
+      "detail": "0.3.0_v1.19.2"
+    },
+    {
+      "name": "apply",
+      "changed": false
+    },
+    {
+      "name": "enable",
+      "changed": false
+    }
+  ]
+}

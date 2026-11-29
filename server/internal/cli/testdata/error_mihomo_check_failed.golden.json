@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "mihomo_check_failed",
+    "message": "mihomo -t не прошёл, конфиг не заменён",
+    "detail": "rule 3: unknown proxy"
+  }
+}

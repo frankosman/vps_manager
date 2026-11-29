@@ -7,7 +7,7 @@ struct VPSManagerApp: App {
     @State private var services: AppServices
 
     init() {
-        let schema = Schema([Server.self, SSHKeyRecord.self, CommandSnippet.self, AlertRule.self])
+        let schema = AppSchema.current
         do {
             // `--demo`: in-memory store with fake servers, so the UI can be reviewed without touching real data.
             let demo = DemoData.isEnabled
@@ -34,6 +34,17 @@ struct VPSManagerApp: App {
         Settings {
             SettingsView()
         }
+
+        // Chain client: on/off for the Surge tunnel and the chain at a glance.
+        MenuBarExtra {
+            ChainMenuPanel()
+                .environment(services)
+                .modelContainer(container)
+        } label: {
+            ChainMenuLabel()
+                .environment(services)
+        }
+        .menuBarExtraStyle(.window)
 
         MenuBarExtra {
             MenuBarContent()

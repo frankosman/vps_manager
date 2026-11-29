@@ -1,0 +1,10 @@
+{
+  "name": "egress-1",
+  "user": "selfvpn-link",
+  "socks_port": 11111,
+  "fingerprint": "SHA256:V/GcSuJYsUeFT0VM8DAfQxjg/u0m9+v+EFg0E3DK2eE",
+  "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKiss",
+  "host_key_fingerprint": "SHA256:1TBgcmZ59lrsMu7VP/oIHik6cKizf05/SVlf1xXeKTU",
+  "changed": true,
+  "authorized_line": "restrict,port-forwarding,permitopen=\"127.0.0.1:11111\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMk link:egress-1"
+}

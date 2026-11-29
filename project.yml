@@ -57,6 +57,12 @@ targets:
         buildPhase: resources
       - path: THIRD_PARTY_NOTICES.md
         buildPhase: resources
+      # rulesd для серверов, собирается `make server` (нужен Go). Без него приложение
+      # работает, но не может устанавливать цепочку и говорит об этом в интерфейсе.
+      - path: ServerBinaries
+        type: folder
+        buildPhase: resources
+        optional: true
     dependencies:
       - package: Citadel
       - package: SwiftTerm
@@ -66,6 +72,8 @@ targets:
         product: NIO
       - package: swift-nio
         product: NIOCore
+      - package: swift-nio
+        product: NIOConcurrencyHelpers
       - package: swift-crypto
         product: Crypto
     info:

@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 enum SidebarItem: Hashable {
+    case chain
     case server(UUID)
     case keys
     case commands
@@ -17,6 +18,10 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
+                Section("Цепочка") {
+                    ChainSidebarRow()
+                        .tag(SidebarItem.chain)
+                }
                 Section("Серверы") {
                     ForEach(servers) { server in
                         ServerRow(server: server)
@@ -67,6 +72,8 @@ struct ContentView: View {
     @ViewBuilder
     private var detail: some View {
         switch selection {
+        case .chain:
+            ChainView()
         case .server(let id):
             if let server = servers.first(where: { $0.id == id }) {
                 ServerDetailView(server: server)
@@ -108,5 +115,30 @@ struct ServerRow: View {
             }
         }
         .padding(.vertical, 3)
+    }
+}
+
+struct ChainSidebarRow: View {
+    @Environment(AppServices.self) private var services
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(color).frame(width: 9, height: 9)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Mac → ingress → egress").font(.body.weight(.medium)).lineLimit(1)
+                Text(services.tunnel.state.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private var color: Color {
+        guard services.tunnel.state.isRunning else { return Color.secondary.opacity(0.5) }
+        switch services.chainStatus.health {
+        case .ok: return Health.normal.color
+        case .degraded: return Health.warning.color
+        case .down: return Health.critical.color
+        case .unknown: return Health.neutral.color
+        }
     }
 }

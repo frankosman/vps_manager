@@ -1,0 +1,12 @@
+{
+  "entries": [
+    {
+      "id": "<history-id>",
+      "revision": "sha256:<hex>",
+      "at": "<time>",
+      "default": "egress",
+      "rules": 2,
+      "applied": true
+    }
+  ]
+}

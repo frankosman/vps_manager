@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "not_installed",
+    "message": "нет /etc/selfvpn/node.yaml: узел не установлен"
+  }
+}

@@ -1,0 +1,35 @@
+[Unit]
+Description=selfvpn: mihomo (data plane)
+Documentation=https://github.com/feerichnii/vps_manager/server
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=selfvpn
+Group=selfvpn
+ExecStart=/usr/local/lib/selfvpn/current/mihomo -d /var/lib/selfvpn -f /etc/selfvpn/mihomo.yaml
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/selfvpn
+ReadOnlyPaths=/etc/selfvpn
+
+[Install]
+WantedBy=multi-user.target

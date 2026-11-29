@@ -1,0 +1,11 @@
+{
+  "pending": false,
+  "rules_revision": "sha256:c31c18bc7fb968bbfefcf6fa999b3093c028c7babddd5e4595cfb24309fc22c1",
+  "applied_rules_revision": "sha256:c31c18bc7fb968bbfefcf6fa999b3093c028c7babddd5e4595cfb24309fc22c1",
+  "node_changed": false,
+  "changes_known": true,
+  "default": null,
+  "added": [],
+  "removed": [],
+  "reordered": false
+}

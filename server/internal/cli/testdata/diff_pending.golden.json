@@ -1,0 +1,26 @@
+{
+  "pending": true,
+  "rules_revision": "sha256:a7048ea958a1588606ae75eb54c725068ce67fcecd07c16d4bf00cfa181ff26f",
+  "applied_rules_revision": "sha256:c31c18bc7fb968bbfefcf6fa999b3093c028c7babddd5e4595cfb24309fc22c1",
+  "node_changed": false,
+  "changes_known": true,
+  "default": {
+    "from": "egress",
+    "to": "direct"
+  },
+  "added": [
+    {
+      "match": "domain",
+      "value": "new.example.org",
+      "outbound": "egress"
+    }
+  ],
+  "removed": [
+    {
+      "match": "ip_cidr",
+      "value": "203.0.113.0/24",
+      "outbound": "egress"
+    }
+  ],
+  "reordered": false
+}

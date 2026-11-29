@@ -17,6 +17,10 @@ final class AppServices {
     let monitoring: MonitoringService
     let serviceControl: ServiceControl
     let alerts: AlertCenter
+    let tunnel: TunnelService
+    let deployer: ChainDeployer
+    let chainStatus: ChainStatusService
+    let components: ComponentStore
 
     @ObservationIgnored private var workspaces: [UUID: TerminalWorkspace] = [:]
 
@@ -58,6 +62,11 @@ final class AppServices {
         let systemNotifier = SystemNotifier()
         let alerts = AlertCenter(context: context, notifier: systemNotifier, systemNotifier: systemNotifier)
         self.alerts = alerts
+        let components = ComponentStore()
+        self.components = components
+        self.tunnel = TunnelService(pool: pool)
+        self.deployer = ChainDeployer(pool: pool, components: components)
+        self.chainStatus = ChainStatusService(pool: pool, notifier: demo ? nil : systemNotifier)
 
         if !demo, KeychainStore.currentBacking == .dataProtection {
             // One-time move of keys from the login keychain; items that fail to copy stay where they are.
@@ -96,6 +105,57 @@ final class AppServices {
         monitoring.onTick = { config, state in alerts.handle(config: config, state: state) }
 
         SnippetSeeder.seedIfNeeded(context: context)
+
+        if !demo { startChainOnLaunch() }
+    }
+
+    // MARK: Chain
+
+    /// The single chain this Mac uses (one administrator, one Mac): the first one created.
+    func currentChain() -> ChainConfig? {
+        let context = container.mainContext
+        guard let chain = try? context.fetch(FetchDescriptor<Chain>(sortBy: [SortDescriptor(\.createdAt)])).first else {
+            return nil
+        }
+        let nodes = (try? context.fetch(FetchDescriptor<ChainNode>())) ?? []
+        let servers = (try? context.fetch(FetchDescriptor<Server>())) ?? []
+        return chain.config(nodes: nodes, servers: servers)
+    }
+
+    /// Re-reads the chain after edits: restarts status polling and, if running, the tunnel.
+    func chainDidChange() {
+        let chain = currentChain()
+        chainStatus.watch(chain)
+        if tunnel.state.isRunning, let chain { startTunnel(chain) }
+        if chain == nil { tunnel.stop() }
+    }
+
+    func startTunnel(_ chain: ChainConfig) {
+        guard let ingress = chain.ingress else { return }
+        // mihomo on the ingress listens on the default SOCKS port that `rulesd install` writes into node.yaml.
+        tunnel.start(chainID: chain.id, ingress: ingress.server, localPort: chain.localSocksPort, remotePort: 1080)
+    }
+
+    func proxyURL(for chainID: UUID) -> String? {
+        guard let data = try? keychain.get(account: ChainConfig.proxyAccount(chainID)) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    func setProxyURL(_ value: String?, for chainID: UUID) {
+        let account = ChainConfig.proxyAccount(chainID)
+        if let value, !value.isEmpty {
+            try? keychain.set(Data(value.utf8), account: account)
+        } else {
+            try? keychain.delete(account: account)
+        }
+    }
+
+    private func startChainOnLaunch() {
+        let context = container.mainContext
+        guard let chain = currentChain() else { return }
+        chainStatus.watch(chain)
+        let autoStart = (try? context.fetch(FetchDescriptor<Chain>()))?.first { $0.id == chain.id }?.tunnelAutoStart ?? false
+        if autoStart { startTunnel(chain) }
     }
 
     // MARK: Terminals

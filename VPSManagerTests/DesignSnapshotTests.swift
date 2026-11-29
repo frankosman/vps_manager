@@ -13,7 +13,7 @@ final class DesignSnapshotTests: XCTestCase {
     }
 
     private func makeServices() throws -> AppServices {
-        let schema = Schema([Server.self, SSHKeyRecord.self, CommandSnippet.self, AlertRule.self])
+        let schema = AppSchema.current
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         return AppServices(container: container, demo: true)
     }

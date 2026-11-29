@@ -9,6 +9,12 @@
 - сниппеты команд и запуск на нескольких серверах;
 - мониторинг (CPU, RAM, диск, сеть, uptime, Docker, systemd) с уведомлениями macOS, пока приложение запущено.
 
+## Цепочка Mac → ingress → egress (серверная часть)
+
+В каталоге [`server/`](server/) лежит `rulesd` (Go) — бывший проект route_to_hell. Он ставится на VPS и управляет mihomo: правила по домену и CIDR, выходы `direct` / `egress` / `proxy`, связи между узлами по `ssh -L`, применение с проверкой и откатом. Приложение вызывает его по SSH (`sudo -n rulesd … --json`), веб-интерфейса на серверах нет.
+
+`rulesd` собирается вместе с приложением (`make server`, нужен Go) и встраивается в бандл, поэтому версии сервера и приложения всегда совпадают. План работ: [docs/INTEGRATION_PLAN.md](docs/INTEGRATION_PLAN.md).
+
 ## Стек
 
 SwiftUI + SwiftData, [Citadel](https://github.com/orlandos-nl/Citadel) (SSH), [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) (терминал), Swift Charts.
@@ -17,7 +23,7 @@ SwiftUI + SwiftData, [Citadel](https://github.com/orlandos-nl/Citadel) (SSH), [S
 ## Сборка
 
 ```sh
-brew install xcodegen
+brew install xcodegen go
 make build   # xcodegen generate + xcodebuild
 make test
 make run

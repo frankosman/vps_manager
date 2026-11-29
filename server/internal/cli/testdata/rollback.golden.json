@@ -1,0 +1,8 @@
+{
+  "revision": "sha256:<hex>",
+  "node_revision": "sha256:<hex>",
+  "changed": true,
+  "history_id": "<history-id>",
+  "warnings": [],
+  "restored_id": "<history-id>"
+}

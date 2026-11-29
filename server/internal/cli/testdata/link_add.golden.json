@@ -1,0 +1,14 @@
+{
+  "name": "egress-1",
+  "unit": "selfvpn-link@egress-1.service",
+  "address": "127.0.0.1:11111",
+  "local_port": 11111,
+  "group": "egress",
+  "members": [
+    "egress-1"
+  ],
+  "changed": true,
+  "listening": true,
+  "host_key_fingerprint": "SHA256:CCA6fKbfd/KsiUl2L9kEs+xnKuHWnDMIpwhDCilAZP8",
+  "node_revision": "sha256:<hex>"
+}

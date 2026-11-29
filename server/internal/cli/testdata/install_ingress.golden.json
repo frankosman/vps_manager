@@ -1,0 +1,51 @@
+{
+  "role": "ingress",
+  "release": "0.3.0_v1.19.2",
+  "changed": true,
+  "steps": [
+    {
+      "name": "preflight",
+      "changed": false,
+      "detail": "release 0.3.0_v1.19.2"
+    },
+    {
+      "name": "user",
+      "changed": true,
+      "detail": "создан selfvpn"
+    },
+    {
+      "name": "directories",
+      "changed": true
+    },
+    {
+      "name": "env",
+      "changed": true
+    },
+    {
+      "name": "node",
+      "changed": true,
+      "detail": "создан node.yaml"
+    },
+    {
+      "name": "rules",
+      "changed": true
+    },
+    {
+      "name": "units",
+      "changed": true
+    },
+    {
+      "name": "release",
+      "changed": true,
+      "detail": "0.3.0_v1.19.2"
+    },
+    {
+      "name": "apply",
+      "changed": true
+    },
+    {
+      "name": "enable",
+      "changed": true
+    }
+  ]
+}

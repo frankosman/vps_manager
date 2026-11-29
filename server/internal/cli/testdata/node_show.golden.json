@@ -1,0 +1,13 @@
+{
+  "revision": "sha256:c72e83f402c8ebe2b8ab2ed1a648b4342639c61edf26089bb9833a2cbd786e96",
+  "role": "ingress",
+  "socks_port": 1080,
+  "controller_port": 9090,
+  "outbounds": [
+    {
+      "name": "egress",
+      "type": "socks5",
+      "address": "127.0.0.1:16154"
+    }
+  ]
+}

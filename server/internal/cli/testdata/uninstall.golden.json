@@ -1,0 +1,18 @@
+{
+  "purged": false,
+  "changed": true,
+  "steps": [
+    {
+      "name": "services",
+      "changed": true
+    },
+    {
+      "name": "units",
+      "changed": true
+    },
+    {
+      "name": "release",
+      "changed": true
+    }
+  ]
+}

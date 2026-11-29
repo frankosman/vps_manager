@@ -1,0 +1,20 @@
+{
+  "ok": false,
+  "checks": [
+    {
+      "name": "root",
+      "status": "ok",
+      "detail": "rulesd запущен от root"
+    },
+    {
+      "name": "каталог /etc/selfvpn",
+      "status": "err",
+      "detail": "нет каталога: узел не установлен"
+    },
+    {
+      "name": "node.yaml",
+      "status": "err",
+      "detail": "нет /etc/selfvpn/node.yaml: узел не установлен"
+    }
+  ]
+}
