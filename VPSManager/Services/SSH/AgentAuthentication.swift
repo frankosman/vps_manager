@@ -132,14 +132,11 @@ enum AgentAuthentication {
         }
     }
 
+    /// Builds the key once, so an unsupported identity fails here with a clear error. Each attempt gets a fresh
+    /// `Delegate` (Citadel methods are single-use and the delegate remembers that it already offered the key);
+    /// there is deliberately no fallback to any other method, in particular never to a password.
     static func method(username: String, identity: OpenSSHPublicInfo, socketPath: String) throws -> @Sendable () -> SSHAuthenticationMethod {
-        // Validates the type up front; the key object itself is rebuilt for each attempt (Citadel methods are single-use).
-        _ = try privateKey(for: identity, socketPath: socketPath)
-        return {
-            guard let key = try? privateKey(for: identity, socketPath: socketPath) else {
-                return SSHAuthenticationMethod.passwordBased(username: username, password: "")
-            }
-            return SSHAuthenticationMethod.custom(Delegate(username: username, key: key))
-        }
+        let key = try privateKey(for: identity, socketPath: socketPath)
+        return { SSHAuthenticationMethod.custom(Delegate(username: username, key: key)) }
     }
 }

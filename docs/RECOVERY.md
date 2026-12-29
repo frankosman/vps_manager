@@ -6,7 +6,7 @@
 
 ### Резервные копии
 
-Перед изменением создаётся `/etc/ssh/sshd_config.vpsmanager-ГГГГММДДЧЧММСС.bak`; хранятся три последние. Посмотреть:
+Перед изменением создаётся `/etc/ssh/sshd_config.vpsmanager-ГГГГММДДЧЧММСС.bak`. Если drop-in файл `00-vpsmanager.conf` уже был (после прошлого запуска), его прежняя версия сохраняется рядом как `/etc/ssh/sshd_config.vpsmanager-dropin-ГГГГММДДЧЧММСС.bak` — не внутри `sshd_config.d/`, чтобы sshd её не подхватил. Хранятся по три последние копии каждого вида. Посмотреть:
 
 ```sh
 ls -1 /etc/ssh/sshd_config.vpsmanager-*.bak
@@ -14,10 +14,17 @@ ls -1 /etc/ssh/sshd_config.vpsmanager-*.bak
 
 ### Вариант 1. Drop-in файл (современные дистрибутивы)
 
-Если в `sshd_config` есть строка `Include /etc/ssh/sshd_config.d/*.conf`, приложение создаёт один файл. Удалите его:
+Если в `sshd_config` есть строка `Include /etc/ssh/sshd_config.d/*.conf`, приложение пишет один файл, `00-vpsmanager.conf`. Если до запуска его не было, удалите его:
 
 ```sh
 rm -f /etc/ssh/sshd_config.d/00-vpsmanager.conf
+sshd -t && systemctl reload ssh || systemctl reload sshd
+```
+
+Если он был (есть копия `…vpsmanager-dropin-….bak`), верните прежнюю версию:
+
+```sh
+cp -p /etc/ssh/sshd_config.vpsmanager-dropin-ВЫБРАННЫЙ.bak /etc/ssh/sshd_config.d/00-vpsmanager.conf
 sshd -t && systemctl reload ssh || systemctl reload sshd
 ```
 
