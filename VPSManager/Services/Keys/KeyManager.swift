@@ -31,6 +31,15 @@ enum KeyManagerError: LocalizedError {
 struct RotationResult {
     var oldKeyRevoked: Bool
     var warning: String?
+    /// What happened to the key file in `~/.ssh` (nil when the old key had none).
+    var fileNote: String?
+}
+
+/// Result of writing a key into `~/.ssh`.
+struct SSHExportSummary: Equatable {
+    var written: SSHDirectoryExporter.Written
+    /// nil: the user did not ask to touch `~/.ssh/config`.
+    var config: SSHUseKeychainConfig.Outcome?
 }
 
 /// Creates, imports, deletes keys and installs/revokes them on servers.
@@ -40,11 +49,18 @@ final class KeyManager {
     private let context: ModelContext
     private let keychain: KeychainStore
     private let pool: SSHConnectionPool
+    private let exporter: SSHDirectoryExporter
 
-    init(context: ModelContext, keychain: KeychainStore = .shared, pool: SSHConnectionPool) {
+    init(
+        context: ModelContext,
+        keychain: KeychainStore = .shared,
+        pool: SSHConnectionPool,
+        exporter: SSHDirectoryExporter = .standard
+    ) {
         self.context = context
         self.keychain = keychain
         self.pool = pool
+        self.exporter = exporter
     }
 
     // MARK: Create / import
@@ -96,7 +112,65 @@ final class KeyManager {
         let material = KeyMaterial(pem: pem, passphrase: (passphrase?.isEmpty ?? true) ? nil : passphrase)
         // Validates format, supported type and passphrase.
         _ = try material.makeAuthenticationFactory(username: "probe")
-        return try store(material, name: name)
+        let record = try store(material, name: name)
+        // A key taken from ~/.ssh stays linked to its file: a later rotation rewrites that file too.
+        if exporter.contains(url) {
+            record.sshFilePath = url.standardizedFileURL.path
+            try context.save()
+        }
+        return record
+    }
+
+    // MARK: ~/.ssh
+
+    /// Suggested file name for exporting a key to `~/.ssh`.
+    func suggestedFileName(for key: SSHKeyRecord) -> String {
+        "vpsmanager_\(sanitized(key.name))"
+    }
+
+    /// Whether `~/.ssh/config` already sets `UseKeychain`.
+    func sshConfigUsesKeychain() -> Bool {
+        let config = exporter.directory.appendingPathComponent("config").resolvingSymlinksInPath()
+        guard let text = try? String(contentsOf: config, encoding: .utf8) else { return false }
+        return SSHUseKeychainConfig.mentionsUseKeychain(text)
+    }
+
+    /// Writes the key into `~/.ssh` (passphrase-protected, passphrase in the macOS Keychain) and links the record
+    /// to the file. `passphrase` nil or empty → generated. `configureUseKeychain` → also adds `UseKeychain yes` to
+    /// `~/.ssh/config` if it is not set there yet.
+    func exportToSSHDirectory(
+        _ key: SSHKeyRecord,
+        fileName: String,
+        passphrase: String?,
+        configureUseKeychain: Bool
+    ) async throws -> SSHExportSummary {
+        let material = try keychain.key(id: key.id)
+        let exporter = exporter
+        let publicKeyLine = key.publicKey
+        let written = try await Task.detached {
+            try exporter.export(material, publicKeyLine: publicKeyLine, fileName: fileName, passphrase: passphrase)
+        }.value
+        key.sshFilePath = written.privateKey.path
+        try context.save()
+        var config: SSHUseKeychainConfig.Outcome?
+        if configureUseKeychain {
+            config = try SSHUseKeychainConfig.ensure(config: exporter.directory.appendingPathComponent("config"))
+        }
+        return SSHExportSummary(written: written, config: config)
+    }
+
+    /// Forgets the link to the file in `~/.ssh` (the file itself is left alone).
+    func unlinkSSHFile(_ key: SSHKeyRecord) throws {
+        key.sshFilePath = nil
+        try context.save()
+    }
+
+    /// State of the linked file: nil if there is none, otherwise whether it still holds this key.
+    func sshFileStatus(_ key: SSHKeyRecord) -> SSHFileStatus? {
+        guard let path = key.sshFilePath else { return nil }
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: path) else { return .missing(url) }
+        return SSHDirectoryExporter.fingerprint(ofKeyFileAt: url) == key.fingerprint ? .current(url) : .changed(url)
     }
 
     /// Whether the file at `url` is an encrypted OpenSSH key (so the UI can ask for a passphrase).
@@ -129,6 +203,12 @@ final class KeyManager {
     func rename(_ key: SSHKeyRecord, to name: String) throws {
         key.name = name
         try context.save()
+    }
+
+    enum SSHFileStatus: Equatable {
+        case current(URL)
+        case changed(URL)
+        case missing(URL)
     }
 
     func delete(_ key: SSHKeyRecord) throws {
@@ -218,6 +298,19 @@ final class KeyManager {
         guard let oldID, let old = try context.fetch(FetchDescriptor<SSHKeyRecord>()).first(where: { $0.id == oldID }) else {
             return result
         }
+
+        // The old key may also live in ~/.ssh for the plain `ssh` command. Keep that file in step with the login key.
+        switch await updateSSHFile(retiring: old, for: server, newKey: newKey) {
+        case .unchanged:
+            break
+        case .note(let note):
+            result.fileNote = note
+        case .keepOldKey(let reason):
+            // Revoking now would break `ssh` from the terminal: the file still holds the old key.
+            result.warning = "Ротация выполнена, но \(reason) Старый ключ на сервере оставлен, чтобы ssh из терминала продолжал работать; удалите его вручную, когда файл будет в порядке."
+            return result
+        }
+
         do {
             let script = try AuthorizedKeys.revokeScript(publicKeyLine: old.publicKey)
             let revoke = try await pool.run(script, on: server.config, timeout: 20)
@@ -232,6 +325,56 @@ final class KeyManager {
             result.warning = "Не удалось удалить старый ключ с сервера: \(describe(error))"
         }
         return result
+    }
+
+    private enum FileUpdate {
+        case unchanged
+        case note(String)
+        case keepOldKey(String)
+    }
+
+    /// After `server` switched from `old` to `newKey`: rewrites the old key's file in `~/.ssh` with the new key,
+    /// but only once no other server still logs in with the old key (otherwise their `ssh` would break).
+    private func updateSSHFile(retiring old: SSHKeyRecord, for server: Server, newKey: SSHKeyRecord) async -> FileUpdate {
+        guard let path = old.sshFilePath else { return .unchanged }
+        let url = URL(fileURLWithPath: path)
+        let shown = SSHDirectoryExporter.displayPath(url)
+
+        let stillUsing = ((try? context.fetch(FetchDescriptor<Server>())) ?? [])
+            .filter { $0.keyID == old.id && $0.id != server.id }
+            .map(\.name)
+        if !stillUsing.isEmpty {
+            return .note("Файл \(shown) оставлен со старым ключом: по нему ещё входят на \(stillUsing.joined(separator: ", ")). ssh из терминала на «\(server.name)» с этим файлом больше не войдёт. Когда переведёте остальные серверы на новый ключ, файл обновится автоматически, либо выгрузите новый ключ в ~/.ssh отдельно.")
+        }
+        if let own = newKey.sshFilePath {
+            return .note("У нового ключа уже есть свой файл \(SSHDirectoryExporter.displayPath(URL(fileURLWithPath: own))); файл \(shown) со старым ключом не тронут.")
+        }
+        guard FileManager.default.fileExists(atPath: path) else {
+            old.sshFilePath = nil
+            try? context.save()
+            return .note("Файла \(shown) больше нет, связь с ним убрана.")
+        }
+
+        let exporter = exporter
+        let expected = old.fingerprint
+        let publicKeyLine = newKey.publicKey
+        do {
+            let material = try keychain.key(id: newKey.id)
+            let previousPassphrase = (try? keychain.key(id: old.id))?.passphrase
+            let written = try await Task.detached {
+                try exporter.replace(
+                    at: url, expectedFingerprint: expected, with: material,
+                    publicKeyLine: publicKeyLine, previousPassphrase: previousPassphrase
+                )
+            }.value
+            old.sshFilePath = nil
+            newKey.sshFilePath = written.privateKey.path
+            try context.save()
+            let backup = written.backup.map { " Копия старого файла: \(SSHDirectoryExporter.displayPath($0))." } ?? ""
+            return .note("Файл \(shown) обновлён новым ключом.\(backup)")
+        } catch {
+            return .keepOldKey("файл \(shown) не обновлён: \(describe(error))")
+        }
     }
 
     /// Best effort: removes a just-installed key through the still-working old login.

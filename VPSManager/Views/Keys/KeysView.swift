@@ -1,3 +1,4 @@
+import AppKit
 import SwiftData
 import SwiftUI
 
@@ -96,6 +97,7 @@ struct KeyDetailView: View {
     @State private var confirmDelete = false
     @State private var serverForInstall: Server.ID?
     @State private var serverForRotate: Server.ID?
+    @State private var showExport = false
 
     private var installedServers: [Server] {
         servers.filter { key.installedOn.contains($0.id) }
@@ -128,6 +130,10 @@ struct KeyDetailView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("Копировать публичный ключ") { copyToClipboard(key.publicKey) }
+                }
+
+                SectionCard(title: "Файл в ~/.ssh") {
+                    sshFileSection
                 }
 
                 SectionCard(title: "Установлен на серверах") {
@@ -211,13 +217,60 @@ struct KeyDetailView: View {
                 }
             }
         } message: {
-            Text("Приватный ключ будет удалён безвозвратно. С серверов он удалён не будет.")
+            Text(key.sshFilePath == nil
+                 ? "Приватный ключ будет удалён безвозвратно. С серверов он удалён не будет."
+                 : "Приватный ключ будет удалён из приложения безвозвратно. С серверов он удалён не будет, файл в ~/.ssh тоже останется.")
+        }
+        .sheet(isPresented: $showExport) {
+            ExportKeySheet(key: key) { message in infoMessage = message }
         }
         .errorAlert(message: $errorMessage)
         .alert("Готово", isPresented: Binding(get: { infoMessage != nil }, set: { if !$0 { infoMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(infoMessage ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private var sshFileSection: some View {
+        switch services.keyManager.sshFileStatus(key) {
+        case nil:
+            Text("Ключ хранится только в приложении. Выгрузите его, чтобы подключаться командой ssh из терминала этого Mac.")
+                .foregroundStyle(.secondary)
+            Button("Выгрузить в ~/.ssh…") { showExport = true }
+                .disabled(busy)
+        case .current(let url)?:
+            fileRow(url, status: "актуален", color: .green)
+            Text("При ротации, которая выводит этот ключ из употребления, файл перезаписывается новым ключом (копия старого сохраняется).")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .changed(let url)?:
+            fileRow(url, status: "в файле другой ключ", color: .orange)
+            Text("Файл изменён вне приложения, поэтому при ротации он не будет перезаписан.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .missing(let url)?:
+            fileRow(url, status: "файла нет", color: .orange)
+        }
+    }
+
+    private func fileRow(_ url: URL, status: String, color: Color) -> some View {
+        HStack {
+            Image(systemName: "doc.badge.gearshape")
+            Text(SSHDirectoryExporter.displayPath(url)).font(.body.monospaced()).textSelection(.enabled)
+            Text(status)
+                .font(.caption2)
+                .padding(.horizontal, 6)
+                .background(color.opacity(0.2), in: Capsule())
+            Spacer()
+            if FileManager.default.fileExists(atPath: url.path) {
+                Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+            Button("Отвязать") {
+                do { try services.keyManager.unlinkSSHFile(key) } catch { errorMessage = describe(error) }
+            }
+            .help("Приложение забудет про этот файл; сам файл останется на месте.")
         }
     }
 
@@ -244,10 +297,11 @@ struct KeyDetailView: View {
         run {
             let result = try await services.keyManager.rotate(server: server, to: key)
             serverForRotate = nil
-            infoMessage = result.warning
+            let summary = result.warning
                 ?? (result.oldKeyRevoked
                     ? "Ротация выполнена: «\(server.name)» теперь использует этот ключ, старый удалён с сервера."
                     : "Ротация выполнена: «\(server.name)» теперь использует этот ключ.")
+            infoMessage = [summary, result.fileNote].compactMap { $0 }.joined(separator: "\n\n")
         }
     }
 
@@ -261,6 +315,117 @@ struct KeyDetailView: View {
 }
 
 // MARK: - Sheets
+
+/// Writes the key into `~/.ssh` with a passphrase kept in the macOS Keychain.
+struct ExportKeySheet: View {
+    @Environment(AppServices.self) private var services
+    @Environment(\.dismiss) private var dismiss
+    let key: SSHKeyRecord
+    var onDone: (String) -> Void
+
+    @State private var fileName = ""
+    @State private var ownPassphrase = false
+    @State private var passphrase = ""
+    @State private var passphraseRepeat = ""
+    @State private var configureUseKeychain = true
+    @State private var configAlreadySet = false
+    @State private var busy = false
+    @State private var errorMessage: String?
+
+    private var passphraseProblem: String? {
+        guard ownPassphrase else { return nil }
+        if passphrase.count < 8 { return "Не короче 8 символов." }
+        if passphrase != passphraseRepeat { return "Пароли не совпадают." }
+        return nil
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Файл") {
+                    HStack(spacing: 2) {
+                        Text("~/.ssh/").foregroundStyle(.secondary)
+                        TextField("", text: $fileName).labelsHidden()
+                    }
+                }
+                Text("Будут созданы ~/.ssh/\(fileName.isEmpty ? "…" : fileName) (права 600) и .pub. Существующие файлы не перезаписываются.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Passphrase") {
+                Toggle("Задать свой passphrase", isOn: $ownPassphrase)
+                if ownPassphrase {
+                    SecureField("Passphrase", text: $passphrase)
+                    SecureField("Ещё раз", text: $passphraseRepeat)
+                    if let passphraseProblem { Text(passphraseProblem).font(.caption).foregroundStyle(.red) }
+                } else {
+                    Text("Будет сгенерирован случайный passphrase. Он хранится только в связке ключей macOS — вводить его не нужно.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Файл всегда шифруется; passphrase сохраняется в связке ключей macOS, там же, где его хранит ssh-add --apple-use-keychain.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("~/.ssh/config") {
+                if configAlreadySet {
+                    Label("UseKeychain уже настроен в ~/.ssh/config", systemImage: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Toggle("Добавить UseKeychain yes в ~/.ssh/config", isOn: $configureUseKeychain)
+                    Text(configureUseKeychain
+                         ? "В конец файла добавится блок «Host * / UseKeychain yes / AddKeysToAgent yes» (с копией прежнего файла). Тогда ssh возьмёт passphrase из связки ключей сам."
+                         : "Без UseKeychain ssh будет спрашивать passphrase при каждом подключении\(ownPassphrase ? "" : " — а сгенерированный passphrase вы не знаете").")
+                        .font(.caption)
+                        .foregroundStyle(configureUseKeychain || ownPassphrase ? Color.secondary : Color.orange)
+                }
+            }
+            HStack {
+                if busy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Отмена", role: .cancel) { dismiss() }
+                Button("Выгрузить", action: export)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy || fileName.trimmingCharacters(in: .whitespaces).isEmpty || passphraseProblem != nil)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520)
+        .onAppear {
+            fileName = services.keyManager.suggestedFileName(for: key)
+            configAlreadySet = services.keyManager.sshConfigUsesKeychain()
+        }
+        .errorAlert(message: $errorMessage)
+    }
+
+    private func export() {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let summary = try await services.keyManager.exportToSSHDirectory(
+                    key,
+                    fileName: fileName,
+                    passphrase: ownPassphrase ? passphrase : nil,
+                    configureUseKeychain: !configAlreadySet && configureUseKeychain
+                )
+                let path = SSHDirectoryExporter.displayPath(summary.written.privateKey)
+                var lines = ["Ключ выгружен в \(path), passphrase сохранён в связке ключей macOS."]
+                switch summary.config {
+                case .added(let backup)?:
+                    lines.append("В ~/.ssh/config добавлен UseKeychain yes" + (backup.map { " (копия: \(SSHDirectoryExporter.displayPath($0)))." } ?? "."))
+                case .alreadyConfigured?, nil:
+                    break
+                }
+                lines.append("Подключение: ssh -i \(path) пользователь@сервер. При первом использовании macOS может спросить разрешение для ssh на чтение связки ключей — нажмите «Разрешать всегда».")
+                onDone(lines.joined(separator: "\n\n"))
+                dismiss()
+            } catch {
+                errorMessage = describe(error)
+            }
+        }
+    }
+}
 
 struct GenerateKeySheet: View {
     @Environment(AppServices.self) private var services

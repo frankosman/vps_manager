@@ -110,7 +110,7 @@ final class FakeSSHHost {
         set -- $line
         key="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
         case "$key" in
-          include) for f in $2; do [ -f "$f" ] && emit "$f"; done ;;
+          include) shift; for f in "$@"; do [ -f "$f" ] && emit "$f"; done ;;
           *) printf '%s\n' "$line" ;;
         esac
       done < "$1"
@@ -280,6 +280,150 @@ final class HardeningScriptTests: XCTestCase {
         XCTAssertTrue(result.err.contains("permitrootlogin=yes"))
     }
 
+    // MARK: Repeated runs: rollback must bring back the earlier drop-in, not delete it
+
+    /// A host where an earlier run already disabled passwords through `00-vpsmanager.conf`.
+    private func hardenedDropInHost(extraDropIn: (name: String, text: String)? = nil) throws -> FakeSSHHost {
+        let host = try dropInHost()
+        try "PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+            .write(to: host.dropIn, atomically: true, encoding: .utf8)
+        if let extraDropIn {
+            try extraDropIn.text.write(
+                to: host.dropIns.appendingPathComponent(extraDropIn.name), atomically: true, encoding: .utf8
+            )
+        }
+        return host
+    }
+
+    private func effectivePasswordAuthentication(_ host: FakeSSHHost) throws -> String? {
+        let out = try host.run("sshd -T").out
+        return out.split(separator: "\n").first { $0.hasPrefix("passwordauthentication ") }
+            .map { String($0.dropFirst("passwordauthentication ".count)) }
+    }
+
+    func testFakeSSHDExpandsEveryFileOfAnInclude() throws {
+        // Guards the test double itself: an Include glob must bring in all matching files, in order.
+        let host = try dropInHost()
+        try "PermitRootLogin yes\n".write(
+            to: host.dropIns.appendingPathComponent("00-aa.conf"), atomically: true, encoding: .utf8
+        )
+        let out = try host.run("sshd -T").out
+        XCTAssertTrue(out.contains("permitrootlogin yes"))
+        XCTAssertTrue(out.contains("passwordauthentication yes"), "50-cloud-init.conf must be read as well")
+    }
+
+    func testRolledBackSecondRunRestoresTheEarlierDropIn() throws {
+        // The scenario from the review: passwords are already off; a second run (with PermitRootLogin) is
+        // overridden by an earlier file and rolled back. Passwords must stay off.
+        let host = try hardenedDropInHost(extraDropIn: ("00-aa-cloud.conf", "PermitRootLogin yes\n"))
+        let before = try String(contentsOf: host.dropIn, encoding: .utf8)
+        XCTAssertEqual(try effectivePasswordAuthentication(host), "no")
+
+        let result = try host.run(script(host, root: true))
+        XCTAssertEqual(result.status, 23, result.err)
+        XCTAssertEqual(try String(contentsOf: host.dropIn, encoding: .utf8), before, "the earlier drop-in must come back")
+        XCTAssertEqual(try effectivePasswordAuthentication(host), "no")
+        XCTAssertFalse(host.calls.contains("reload"))
+
+        let failure = PasswordAuthHardening.parseEffectiveFailure(result.err)
+        XCTAssertEqual(failure, .effectiveNotDisabled(" permitrootlogin=yes", passwordWasDisabled: true))
+        XCTAssertTrue(failure.errorDescription?.contains("отключён") == true)
+    }
+
+    func testFirstRunRollbackStillRemovesItsOwnDropIn() throws {
+        let host = try dropInHost()
+        try "PasswordAuthentication yes\n".write(
+            to: host.dropIns.appendingPathComponent("00-aa.conf"), atomically: true, encoding: .utf8
+        )
+        let result = try host.run(script(host))
+        XCTAssertEqual(result.status, 23, result.err)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: host.dropIn.path))
+        XCTAssertEqual(PasswordAuthHardening.parseEffectiveFailure(result.err),
+                       .effectiveNotDisabled("passwordauthentication=yes", passwordWasDisabled: false))
+    }
+
+    func testReloadFailureOnSecondRunRestoresTheEarlierDropIn() throws {
+        let host = try hardenedDropInHost()
+        let before = try String(contentsOf: host.dropIn, encoding: .utf8)
+        let result = try host.run(script(host, root: true), env: ["FAKE_RELOAD_FAIL": "1"])
+        XCTAssertEqual(result.status, 22)
+        XCTAssertEqual(try String(contentsOf: host.dropIn, encoding: .utf8), before)
+    }
+
+    func testSecondRunReportsDropInBackupOutsideTheDropInDirectory() throws {
+        let host = try hardenedDropInHost()
+        let result = try host.run(script(host, root: true))
+        XCTAssertEqual(result.status, 0, result.err)
+        let report = PasswordAuthHardening.parseReport(result.out)
+        XCTAssertEqual(report.previousPasswordAuthentication, "no")
+        let dropinBackup = try XCTUnwrap(report.dropinBackup)
+        XCTAssertTrue(dropinBackup.hasPrefix(host.config.path + ".vpsmanager-dropin-"), dropinBackup)
+        XCTAssertEqual(
+            try String(contentsOf: URL(fileURLWithPath: dropinBackup), encoding: .utf8),
+            "PasswordAuthentication no\nKbdInteractiveAuthentication no\n"
+        )
+        XCTAssertFalse(
+            (try FileManager.default.contentsOfDirectory(atPath: host.dropIns.path)).contains { $0.hasSuffix(".bak") },
+            "backups must not live where Include could pick them up"
+        )
+    }
+
+    func testFirstRunReportsNoDropInBackup() throws {
+        let host = try dropInHost()
+        let result = try host.run(script(host))
+        XCTAssertEqual(result.status, 0, result.err)
+        XCTAssertEqual(PasswordAuthHardening.parseReport(result.out).dropinBackup, "none")
+    }
+
+    func testRestoreScriptPutsTheEarlierDropInBack() throws {
+        let host = try hardenedDropInHost()
+        let before = try String(contentsOf: host.dropIn, encoding: .utf8)
+        let run = try host.run(script(host, root: true))
+        XCTAssertEqual(run.status, 0, run.err)
+        let report = PasswordAuthHardening.parseReport(run.out)
+        XCTAssertNotEqual(try String(contentsOf: host.dropIn, encoding: .utf8), before, "the run changed the drop-in")
+
+        let restore = try XCTUnwrap(PasswordAuthHardening.restoreScript(
+            backup: try XCTUnwrap(report.backup), mode: "dropin", dropinBackup: report.dropinBackup, paths: host.paths
+        ))
+        // `restore` is wrapped for `sh -c`; run it through the shell the same way the server would.
+        let restored = try host.run(restore)
+        XCTAssertEqual(restored.status, 0, restored.err)
+        XCTAssertEqual(try String(contentsOf: host.dropIn, encoding: .utf8), before)
+    }
+
+    func testRestoreScriptWithoutEarlierDropInRemovesIt() throws {
+        let host = try dropInHost()
+        let run = try host.run(script(host))
+        XCTAssertEqual(run.status, 0, run.err)
+        let report = PasswordAuthHardening.parseReport(run.out)
+        let restore = try XCTUnwrap(PasswordAuthHardening.restoreScript(
+            backup: try XCTUnwrap(report.backup), mode: "dropin", dropinBackup: report.dropinBackup, paths: host.paths
+        ))
+        XCTAssertEqual(try host.run(restore).status, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: host.dropIn.path))
+    }
+
+    func testRestoreScriptRejectsForeignDropInBackups() {
+        let paths = PasswordAuthHardening.Paths()
+        let backup = "/etc/ssh/sshd_config.vpsmanager-20240101000000.bak"
+        XCTAssertNil(PasswordAuthHardening.restoreScript(
+            backup: backup, mode: "dropin", dropinBackup: "/etc/shadow", paths: paths
+        ))
+        XCTAssertNil(PasswordAuthHardening.restoreScript(
+            backup: backup, mode: "main", dropinBackup: "/etc/ssh/sshd_config.vpsmanager-dropin-1.bak", paths: paths
+        ), "a drop-in backup makes no sense in main mode")
+        XCTAssertNil(PasswordAuthHardening.restoreScript(
+            backup: "/etc/ssh/sshd_config.vpsmanager-dropin-1.bak", mode: "main", paths: paths
+        ), "the main-file backup must not be a drop-in backup")
+        XCTAssertNotNil(PasswordAuthHardening.restoreScript(
+            backup: backup, mode: "dropin", dropinBackup: "none", paths: paths
+        ))
+        XCTAssertNotNil(PasswordAuthHardening.restoreScript(
+            backup: backup, mode: "dropin", dropinBackup: "/etc/ssh/sshd_config.vpsmanager-dropin-20240101000000.bak", paths: paths
+        ))
+    }
+
     func testRestoreScriptRejectsForeignPaths() {
         let paths = PasswordAuthHardening.Paths()
         XCTAssertNil(PasswordAuthHardening.restoreScript(backup: "/etc/passwd", mode: "main", paths: paths))
@@ -360,7 +504,7 @@ final class HardeningFlowTests: XCTestCase {
             _ = try await PasswordAuthHardening.disable(on: server, using: pool, paths: host.paths)
             XCTFail("expected a rollback")
         } catch let error as PasswordAuthHardening.Failure {
-            XCTAssertEqual(error, .lockedOutRestored)
+            XCTAssertEqual(error, .lockedOutRestored(passwordWasDisabled: false))
         }
         XCTAssertEqual(host.configText, original, "the configuration must be back as it was")
         await pool.disconnectAll()
